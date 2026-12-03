@@ -7,7 +7,7 @@ import logging
 import os
 
 from .index import VectorIndex
-from .generator import generate_grounded_answer
+from .generator import ModelUnavailable, generate_grounded_answer
 from .sources import stale_message
 
 INDEX_DIR = os.getenv("RAG_INDEX_DIR", "outputs/index")
@@ -49,7 +49,10 @@ def ask(req: AskRequest):
         raise HTTPException(status_code=503, detail="Index not loaded")
 
     retrieved = index.search(req.question, top_k=req.top_k)
-    ans = generate_grounded_answer(req.question, retrieved)
+    try:
+        ans = generate_grounded_answer(req.question, retrieved)
+    except ModelUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e))
 
     return AskResponse(
         answer=ans.answer,

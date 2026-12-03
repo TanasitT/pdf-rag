@@ -4,7 +4,7 @@ import argparse
 import sys
 
 from .index import VectorIndex
-from .generator import generate_grounded_answer
+from .generator import ModelUnavailable, generate_grounded_answer
 from .sources import stale_message
 
 
@@ -22,7 +22,10 @@ def main():
         print(f"WARNING: {stale}", file=sys.stderr)
 
     retrieved = index.search(args.question, top_k=args.top_k)
-    ans = generate_grounded_answer(args.question, retrieved)
+    try:
+        ans = generate_grounded_answer(args.question, retrieved)
+    except ModelUnavailable as e:
+        raise SystemExit(f"ERROR: {e}")
 
     print("\nQUESTION:")
     print(args.question)

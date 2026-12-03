@@ -4,7 +4,6 @@ encodings, common in Thai PDFs) are read with OCR instead. Results are cached pe
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import io
 import json
@@ -30,7 +29,10 @@ MIN_TEXT_CHARS = 20  # fewer non-space characters than this = probably a scanned
 
 TESSERACT_CONFIG = "--oem 1 --psm 6 -c preserve_interword_spaces=1"
 WINDOWS_TESSERACT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
-DEFAULT_VISION_MODEL = "gpt-4.1"
+DEFAULT_VISION_MODEL = "qwen3-vl:8b-instruct"  # not a "thinking" model: those never get to the transcript
+# One page image is ~3k tokens at 2048 px, plus ~1-1.5k for its text. Smaller than the answer
+# model's window so more of the vision model stays on an 8 GB GPU.
+OCR_NUM_CTX = 8192
 VISION_PROMPT = (
     "Transcribe all text on this page exactly as printed. "
     "Do not translate, correct, summarize or add anything. "
@@ -43,14 +45,14 @@ _DOT_LEADERS = re.compile(r"([^\w\s])\1{2,}")  # "........" in tables of content
 
 @dataclass(frozen=True)
 class OcrConfig:
-    engine: str = "tesseract"  # "tesseract" or "openai"
+    engine: str = "tesseract"  # "tesseract" or "ollama"
     lang: str = "tha+eng"  # Tesseract languages
     dpi: int = 400
     vision_model: str = DEFAULT_VISION_MODEL
 
     def cache_key(self) -> str:
-        if self.engine == "openai":
-            return f"openai:{self.vision_model}:{self.dpi}"
+        if self.engine == "ollama":
+            return f"ollama:{self.vision_model}:{self.dpi}"
         return f"tesseract:{self.lang}:{self.dpi}"
 
 
@@ -93,10 +95,16 @@ def configure_ocr(
     vision_model: str = DEFAULT_VISION_MODEL,
 ) -> Tuple[Optional[OcrConfig], Optional[str]]:
     """Returns (config, None) when OCR can run, otherwise (None, reason)."""
-    if engine == "openai":
-        if not os.getenv("OPENAI_API_KEY"):
-            return None, "OPENAI_API_KEY is not set"
-        return OcrConfig(engine="openai", dpi=dpi, vision_model=vision_model), None
+    if engine == "ollama":
+        from .generator import ModelUnavailable, ollama_call
+
+        try:
+            info = ollama_call("show", vision_model)
+        except ModelUnavailable as e:
+            return None, str(e)
+        if info.capabilities is not None and "vision" not in info.capabilities:
+            return None, f"Ollama model '{vision_model}' cannot read images (try {DEFAULT_VISION_MODEL})"
+        return OcrConfig(engine="ollama", dpi=dpi, vision_model=vision_model), None
 
     import pytesseract
 
@@ -127,8 +135,8 @@ def ocr_page(pdf_path: str | Path, page_no: int, ocr: OcrConfig) -> str:
     from pdf2image import convert_from_path
 
     image = convert_from_path(str(pdf_path), dpi=ocr.dpi, first_page=page_no, last_page=page_no)[0]
-    if ocr.engine == "openai":
-        text = _ocr_openai(image, ocr.vision_model)
+    if ocr.engine == "ollama":
+        text = _ocr_ollama(image, ocr.vision_model)
     else:
         import pytesseract
 
@@ -136,25 +144,25 @@ def ocr_page(pdf_path: str | Path, page_no: int, ocr: OcrConfig) -> str:
     return normalize_thai(clean_text(text))
 
 
-def _ocr_openai(image, model: str) -> str:
-    from .generator import get_client
+def _ocr_ollama(image, model: str) -> str:
+    from .generator import ollama_call
 
     image = image.copy()
-    image.thumbnail((2048, 2048))  # the API downsizes larger images anyway
+    image.thumbnail((2048, 2048))  # vision models downscale larger images anyway
     buf = io.BytesIO()
     image.save(buf, format="PNG")
-    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
-    extra = {"temperature": 0.0} if model.startswith("gpt-4") else {}  # reasoning models reject it
-    response = get_client().chat.completions.create(
-        model=model,
+    response = ollama_call(
+        "chat",
+        model,
         messages=[
             {"role": "system", "content": VISION_PROMPT},
-            {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url, "detail": "high"}}]},
+            {"role": "user", "content": "Transcribe this page.", "images": [buf.getvalue()]},
         ],
-        **extra,
+        think=False,  # thinking models otherwise reason for thousands of tokens before transcribing
+        options={"temperature": 0.0, "num_ctx": OCR_NUM_CTX},
     )
-    return response.choices[0].message.content or ""
+    return response.message.content or ""
 
 
 def extract_pdf_pages(path: str | Path, ocr: Optional[OcrConfig]) -> PdfPages:

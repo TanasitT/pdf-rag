@@ -1,6 +1,9 @@
-import pytest
+from types import SimpleNamespace
 
-from scripts import extract
+import pytest
+from ollama import ResponseError
+
+from scripts import extract, generator
 from scripts.extract import OcrConfig, PageText, PdfPages, load_pdf_pages, looks_garbled, needs_ocr
 
 # What a PDF with a broken font encoding yields as "text"
@@ -20,6 +23,36 @@ def test_looks_garbled():
 def test_needs_ocr_for_short_pages():
     assert needs_ocr("p. 3")
     assert not needs_ocr(THAI_TEXT)
+
+
+def fake_ollama_model(monkeypatch, capabilities=None, missing=False):
+    """Replaces the Ollama client with one that knows a single model with these capabilities."""
+
+    class Client:
+        def show(self, model):
+            if missing:
+                raise ResponseError(f"model '{model}' not found", 404)
+            return SimpleNamespace(capabilities=capabilities)
+
+    monkeypatch.setattr(generator, "get_client", lambda: Client())
+
+
+def test_ollama_ocr_with_vision_model(monkeypatch):
+    fake_ollama_model(monkeypatch, capabilities=["completion", "vision"])
+    ocr, reason = extract.configure_ocr(engine="ollama", vision_model="some-vl")
+    assert reason is None and ocr.cache_key() == "ollama:some-vl:400"
+
+
+def test_ollama_ocr_model_not_installed(monkeypatch):
+    fake_ollama_model(monkeypatch, missing=True)
+    ocr, reason = extract.configure_ocr(engine="ollama", vision_model="some-vl")
+    assert ocr is None and "ollama pull some-vl" in reason
+
+
+def test_ollama_ocr_model_without_vision(monkeypatch):
+    fake_ollama_model(monkeypatch, capabilities=["completion"])
+    ocr, reason = extract.configure_ocr(engine="ollama", vision_model="llama3.1")
+    assert ocr is None and "cannot read images" in reason
 
 
 def fake_reader(monkeypatch, texts, encrypted=False, decrypts=True):

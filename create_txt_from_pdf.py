@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None):
     p = argparse.ArgumentParser(description="OCR a PDF into a page-marked .txt file.")
     p.add_argument("pdf", type=Path)
     p.add_argument("--out", type=Path, default=None, help="Default: <pdf name>_ocr.txt next to the PDF.")
-    p.add_argument("--engine", choices=["tesseract", "openai"], default="tesseract")
+    p.add_argument("--engine", choices=["tesseract", "ollama"], default="tesseract")
     p.add_argument("--lang", type=str, default="tha+eng", help="Tesseract languages.")
     p.add_argument("--dpi", type=int, default=400)
     p.add_argument("--tesseract_cmd", type=str, default=None)

@@ -15,12 +15,12 @@ def main(argv: list[str] | None = None):
     p.add_argument("--dataset_dir", type=str, default="dataset", help="Folder with PDF / TXT files (subfolders included).")
     p.add_argument("--index_dir", type=str, default="outputs/index", help="Where to store the built index.")
     p.add_argument("--cache_dir", type=str, default="outputs/cache", help="Cache for extracted / OCR'd page text.")
-    p.add_argument("--ocr_engine", choices=["tesseract", "openai"], default="tesseract",
+    p.add_argument("--ocr_engine", choices=["tesseract", "ollama"], default="tesseract",
                    help="Used for pages without a usable text layer (scans, broken Thai fonts).")
     p.add_argument("--ocr_lang", type=str, default="tha+eng", help="Tesseract languages.")
     p.add_argument("--ocr_dpi", type=int, default=400)
     p.add_argument("--tesseract_cmd", type=str, default=None, help="Path to tesseract.exe if not auto-detected.")
-    p.add_argument("--vision_model", type=str, default=DEFAULT_VISION_MODEL, help="Model for --ocr_engine openai.")
+    p.add_argument("--vision_model", type=str, default=DEFAULT_VISION_MODEL, help="Ollama vision model for --ocr_engine ollama.")
     args = p.parse_args(argv)
 
     dataset_dir = Path(args.dataset_dir)
